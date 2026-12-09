@@ -1,0 +1,132 @@
+name: FujinoGT board content
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'content/**'
+      - 'publisher/**'
+      - '.github/workflows/board-pages.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: fujinogt-board-pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  initialize:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - name: Create the initial folders from the existing public advertisements
+        shell: bash
+        run: |
+          if test -f publisher/build_board.py; then
+            exit 0
+          fi
+          mkdir -p publisher content/ads content/controls content/driving content/course
+          base64 -d <<'ARCHIVE' | gzip -d > publisher/build_board.py
+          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
+          N/g/Kd79uropAAA=
+          ARCHIVE
+          printf '%s\n' '6e67db4639841d9b232f22bf274ad3177f33e0280ad0bd3a5b8fee64a4da0d0e  publisher/build_board.py' | sha256sum -c -
+          printf '%s\n' 'Pillow==13.0.0' > publisher/requirements.txt
+          touch content/controls/.gitkeep content/driving/.gitkeep content/course/.gitkeep
+          slot=0
+          for original in 01 12 11 03 07 10 13 02; do
+            slot=$((slot + 1))
+            extension=png
+            if test "$original" = '02'; then extension=jpg; fi
+            target=$(printf 'content/ads/%03d.%s' "$slot" "$extension")
+            test ! -e "$target"
+            cp "Promotion/$original.png" "$target"
+          done
+          git add -- content/ads content/controls content/driving content/course publisher
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Initialize Suzuka image folders'
+          git push origin HEAD:main
+
+  build:
+    needs: initialize
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install the image library
+        run: python -m pip install -r publisher/requirements.txt
+      - name: Validate and build the board
+        run: python publisher/build_board.py
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
