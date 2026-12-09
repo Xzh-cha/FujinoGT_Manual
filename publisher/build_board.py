@@ -16,8 +16,8 @@ from tempfile import TemporaryDirectory
 from PIL import Image, ImageMath, ImageOps
 
 
-SECTIONS = ("ads", "controls", "driving", "course")
-CAPACITIES = (32, 64, 64, 64)
+SECTIONS = ("ads", "controls", "driving", "course", "top")
+CAPACITIES = (32, 64, 64, 64, 1)
 BANKS = "abc"
 CONTENT = "content"
 MARKER = ".fujino-board-output"
@@ -69,7 +69,7 @@ def read_slides(repository: Path, commit: str) -> tuple[tuple[Slide, ...], ...]:
         if path.name == ".gitkeep" and (len(parts) == 2 or (len(parts) == 3 and parts[1] in SECTIONS)):
             continue
         if len(parts) != 3 or parts[1] not in SECTIONS:
-            raise InvalidContent(f"{path}: use content/ads, controls, driving, or course")
+            raise InvalidContent(f"{path}: use content/ads, controls, driving, course, or top")
         prefix = NUMBERED_STEM.fullmatch(path.stem)
         if not prefix or path.suffix.lower() not in FILE_FORMATS or int(prefix[1]) <= 0:
             raise InvalidContent(f"{path}: expected a positive number prefix and PNG/JPG extension")
@@ -85,7 +85,7 @@ def read_slides(repository: Path, commit: str) -> tuple[tuple[Slide, ...], ...]:
         if len(slides) > limit:
             raise InvalidContent(f"{section}: {len(slides)} images exceed the limit of {limit}")
     if not any(sections):
-        raise InvalidContent("content: at least one image must be present across the four sections")
+        raise InvalidContent("content: at least one image must be present across the sections")
     return tuple(tuple(slides[number] for number in sorted(slides)) for slides in sections)
 
 
@@ -184,7 +184,8 @@ def write_site(repository: Path, staging: Path, releases: list[Release]) -> None
         "schema": 1,
         "current": releases[0].id,
         "releases": [
-            {"id": release.id, "bank": release.bank, "counts": [len(section) for section in release.slides]}
+            {"id": release.id, "bank": release.bank, "counts": [len(section) for section in release.slides[:4]],
+             "top": len(release.slides[4])}
             for release in releases
         ],
     }
