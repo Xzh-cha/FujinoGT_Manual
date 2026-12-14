@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'content/**'
+      - 'livery/v1/access.bin'
       - 'publisher/**'
       - '.github/workflows/board-pages.yml'
   workflow_dispatch:
@@ -35,6 +36,11 @@ jobs:
         run: python -m pip install -r publisher/requirements.txt
       - name: Validate and build the board
         run: python publisher/build_board.py
+      - name: Include signed Suzuka livery permissions
+        run: |
+          if [ -f livery/v1/access.bin ]; then
+            install -Dm644 livery/v1/access.bin _site/livery/v1/access.bin
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
