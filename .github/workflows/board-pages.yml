@@ -9,6 +9,8 @@ on:
       - 'publisher/**'
       - '.github/workflows/board-pages.yml'
   workflow_dispatch:
+  repository_dispatch:
+    types: [fgt-livery-v2]
 
 concurrency:
   group: fujinogt-board-pages
@@ -41,6 +43,61 @@ jobs:
           if [ -f livery/v1/access.bin ]; then
             install -Dm644 livery/v1/access.bin _site/livery/v1/access.bin
           fi
+      - name: Preserve the latest signed livery list outside Git
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync, mkdirSync, writeFileSync} from 'node:fs';
+          import {verify, createPublicKey} from 'node:crypto';
+          const path = 'livery/v2/access.bin';
+          const n = Buffer.from('02VvhWKdU/WWBuscdf+n72gjB0BGdXni781mlWQItHRZQl51OtvcvJPn2BsKgbuNHQdafScBf/gZNc//qKk9UIGcFjAfCvsab/OY/UPipI1qEeOHFDub+5/KLdOEg37cA9rMq3QVInXaOA6nXzrhxh8yzdZJLgXAEIObXriFQ27CZ2cYk5UtMlBUgVPByCZjIsQBVrKOmacS8PUDZ80IX1d65Aek9q6BA/be3y9TmPVcx0v+M5qdUzT87Gc+v96c5cikCH3kLIJYxlfh34P3VseBLcX/PUw6Bnw4Vl3LYjXAkDJMUqm/CLWJnSDy4L6IcKaoP9YiF8WuYOpv/VxMgw==', 'base64');
+          const key = createPublicKey({format:'jwk', key:{kty:'RSA', e:'AQAB', n:n.toString('base64url')}});
+          const now = Math.floor(Date.now()/1000);
+          const max = 280 + 2048*16;
+          function check(ok) {
+            if (!ok) throw Error('Invalid signed list or publication response. Keeping the prior deployment.');
+          }
+          function inspect(data) {
+            check(data.length >= 280 && data.length <= max && (data.length-280)%16 === 0);
+            const body = data.subarray(0,-256);
+            check(verify('sha256', body, key, data.subarray(-256)));
+            check(body.readUInt32BE(0) === 0x46475436 && body.readBigUInt64BE(8) === 1384181522407624786n &&
+              body.readBigUInt64BE(16) === 1391755235529330749n);
+            for (let i=40; i<body.length; i+=16)
+              check(body.subarray(i-16,i).compare(body.subarray(i,i+16)) < 0);
+            const issued = body.readUInt32BE(4);
+            check(issued > 1700000000 && issued <= now+60 && issued < 2147483647);
+            return {data,issued};
+          }
+          const url = 'https://xzh-cha.github.io/FujinoGT_Manual/' + path + '?verify=' + now;
+          let current = null, incoming = null;
+          if (process.env.GITHUB_EVENT_NAME === 'repository_dispatch') {
+            const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
+            const v = event.client_payload?.snapshot;
+            check(event.action === 'fgt-livery-v2' && typeof v === 'string' && v.length <= 44064);
+            const bytes = Buffer.from(v,'base64');
+            check(bytes.toString('base64') === v);
+            incoming = inspect(bytes);
+            check(now-incoming.issued < 86400);
+          }
+          for (let attempt=0; attempt<3; attempt++) {
+            try {
+              const r = await fetch(url, {redirect:'error', cache:'no-store', signal:AbortSignal.timeout(15000)});
+              if (r.status === 404) { await r.body?.cancel(); break; }
+              check(r.status === 200 && Number(r.headers.get('content-length') || 0) <= max);
+              current = inspect(Buffer.from(await r.arrayBuffer()));
+              break;
+            } catch {
+              check(attempt < 2);
+              await new Promise(resolve => setTimeout(resolve, 3000));
+            }
+          }
+          if (incoming && current && incoming.issued === current.issued) check(incoming.data.equals(current.data));
+          const latest = incoming && (!current || incoming.issued > current.issued) ? incoming : current;
+          if (latest && now-latest.issued < 604800) {
+            mkdirSync('_site/livery/v2',{recursive:true});
+            writeFileSync('_site/'+path,latest.data,{flag:'wx'});
+          }
+          JS
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
