@@ -20,6 +20,7 @@ SECTIONS = ("ads", "controls", "driving", "course", "top")
 CAPACITIES = (32, 64, 64, 64, 1)
 BANKS = "abc"
 CONTENT = "content"
+FUJI_CONTENT = f"{CONTENT}/fuji"
 MARKER = ".fujino-board-output"
 MARKER_BYTES = b"FujinoGT board publisher v1\n"
 NUMBERED_STEM = re.compile(r"([0-9]{1,8})(?:[-_ ].+)?\Z")
@@ -54,9 +55,10 @@ def git(repository: Path, *args: str) -> bytes:
     return proc.stdout
 
 
-def read_slides(repository: Path, commit: str) -> tuple[tuple[Slide, ...], ...]:
+def read_slides(repository: Path, commit: str, *, fuji: bool = False) -> tuple[tuple[Slide, ...], ...]:
     sections: list[dict[int, Slide]] = [{} for _ in SECTIONS]
-    tree = git(repository, "ls-tree", "-rlz", commit, "--", CONTENT)
+    roots = (FUJI_CONTENT, f"{CONTENT}/ads") if fuji else (CONTENT,)
+    tree = git(repository, "ls-tree", "-rlz", commit, "--", *roots)
     for entry in tree.split(b"\0"):
         if not entry:
             continue
@@ -64,12 +66,21 @@ def read_slides(repository: Path, commit: str) -> tuple[tuple[Slide, ...], ...]:
         mode, object_type, object_id, size = meta.decode("ascii").split()
         path = PurePosixPath(name.decode("utf-8", "surrogateescape"))
         parts = path.parts
+        # Keep the Suzuka catalog independent. Both worlds take ads from content/ads.
+        if path.is_relative_to(FUJI_CONTENT):
+            if len(parts) < 3:
+                raise InvalidContent(f"{FUJI_CONTENT} must be a directory")
+            if not fuji:
+                continue
+            parts = parts[1:]
+            if parts[1] == "ads":
+                raise InvalidContent(f"{path}: shared ads belong in content/ads")
         if object_type != "blob" or mode not in ("100644", "100755"):
             raise InvalidContent(f"{path}: only regular files are supported")
         if path.name == ".gitkeep" and (len(parts) == 2 or (len(parts) == 3 and parts[1] in SECTIONS)):
             continue
         if len(parts) != 3 or parts[1] not in SECTIONS:
-            raise InvalidContent(f"{path}: use content/ads, controls, driving, course, or top")
+            raise InvalidContent(f"{path}: use content/ads or a manual section (controls, driving, course, top)")
         prefix = NUMBERED_STEM.fullmatch(path.stem)
         if not prefix or path.suffix.lower() not in FILE_FORMATS or int(prefix[1]) <= 0:
             raise InvalidContent(f"{path}: expected a positive number prefix and PNG/JPG extension")
@@ -84,6 +95,8 @@ def read_slides(repository: Path, commit: str) -> tuple[tuple[Slide, ...], ...]:
     for section, slides, limit in zip(SECTIONS, sections, CAPACITIES):
         if len(slides) > limit:
             raise InvalidContent(f"{section}: {len(slides)} images exceed the limit of {limit}")
+    if fuji and not any(sections[1:]):
+        raise InvalidContent(f"{FUJI_CONTENT}: no manual images")
     if not any(sections):
         raise InvalidContent("content: at least one image must be present across the sections")
     return tuple(tuple(slides[number] for number in sorted(slides)) for slides in sections)
@@ -105,12 +118,13 @@ def open_slide(repository: Path, slide: Slide) -> Image.Image:
         raise InvalidContent(f"{slide.path}: {error}") from error
 
 
-def choose_releases(repository: Path) -> list[Release]:
+def choose_releases(repository: Path, *, fuji: bool = False) -> list[Release]:
     if git(repository, "rev-parse", "--is-shallow-repository").strip() == b"true":
         raise ValueError("Bank assignment requires the complete first-parent history. Fetch without a depth limit.")
     head = git(repository, "rev-parse", "HEAD").decode("ascii").strip()
+    roots = (FUJI_CONTENT, f"{CONTENT}/ads") if fuji else (CONTENT,)
     history = git(repository, "rev-list", "--first-parent", "--full-history", "--reverse", head,
-                  "--", CONTENT).decode("ascii").splitlines()
+                  "--", *roots).decode("ascii").splitlines()
     if not history or history[-1] != head:
         history.append(head)
 
@@ -120,7 +134,9 @@ def choose_releases(repository: Path) -> list[Release]:
     next_bank = 0
     for commit in history:
         try:
-            slides = read_slides(repository, commit)
+            if fuji and not git(repository, "ls-tree", "-d", commit, "--", FUJI_CONTENT):
+                continue
+            slides = read_slides(repository, commit, fuji=fuji)
             for section in slides:
                 for slide in section:
                     key = (slide.object_id, FILE_FORMATS[slide.path.suffix.lower()])
@@ -166,10 +182,12 @@ def write_slide(repository: Path, slide: Slide, target: Path) -> int:
     return target.stat().st_size
 
 
-def write_site(repository: Path, staging: Path, releases: list[Release]) -> None:
+def write_site(repository: Path, staging: Path, releases: list[Release], *,
+               fuji: bool = False, site_bytes: int = 0) -> int:
     board = staging / "board" / "v1"
+    if fuji:
+        board = board / "fuji"
     board.mkdir(parents=True)
-    site_bytes = 0
     for release in releases:
         for section, slides in zip(SECTIONS, release.slides):
             if not slides:
@@ -190,7 +208,7 @@ def write_site(repository: Path, staging: Path, releases: list[Release]) -> None
         ],
     }
     (board / "index.json").write_text(json.dumps(index, separators=(",", ":")) + "\n", encoding="utf-8")
-    (staging / MARKER).write_bytes(MARKER_BYTES)
+    return site_bytes
 
 
 def safe_output(repository: Path, output: Path) -> Path:
@@ -217,7 +235,11 @@ def build(repository: Path, output: Path) -> list[Release]:
     with TemporaryDirectory(prefix=".board-build-", dir=output.parent) as working:
         staging = Path(working) / "site"
         backup = Path(working) / "previous"
-        write_site(repository, staging, releases)
+        size = write_site(repository, staging, releases)
+        if git(repository, "ls-tree", "-d", "HEAD", "--", FUJI_CONTENT):
+            fuji_releases = choose_releases(repository, fuji=True)
+            write_site(repository, staging, fuji_releases, fuji=True, site_bytes=size)
+        (staging / MARKER).write_bytes(MARKER_BYTES)
         safe_output(repository, output)
         if output.exists():
             output.rename(backup)
